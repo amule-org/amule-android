@@ -56,11 +56,21 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 adb, serial, package, port, expected_name = sys.argv[1:]
-stored = subprocess.run(
-    [adb, "-s", serial, "shell", "run-as", package, "cat",
-     "shared_prefs/amule_runtime.xml"],
-    check=True, capture_output=True, text=True,
-).stdout
+def prefs(candidates):
+    for candidate in candidates:
+        result = subprocess.run([adb, "-s", serial, "shell", *candidate],
+                                capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.strip():
+            return result.stdout
+    raise SystemExit(
+        "Could not read amule_runtime.xml; install a debuggable build or run 'adb root'."
+    )
+
+# Release builds are not debuggable, so run-as only works on debug installs.
+stored = prefs([
+    ["cat", f"/data/user/0/{package}/shared_prefs/amule_runtime.xml"],
+    ["run-as", package, "cat", "shared_prefs/amule_runtime.xml"],
+])
 root = ET.fromstring(stored)
 password = next(
     item.text for item in root.findall("string")

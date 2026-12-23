@@ -22,7 +22,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
+
+      # Saved in the post step even when the job fails, so a run that trips the
+      # registries' HTTP 429 limit still leaves something for the next attempt.
+      - name: Restore Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -39,6 +50,9 @@ jobs:
 
       - name: Build the packaged APK
         run: |
+          # A clean runner can hit 429s here; configuration also retries (gradle.properties).
+          # Give the resolution one dedicated pass so a throttled first attempt is not fatal.
+          ./gradlew --no-daemon help || ./gradlew --no-daemon help
           ./gradlew --no-daemon assembleDebug
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/full-app.apk"
 

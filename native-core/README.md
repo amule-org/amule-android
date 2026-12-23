@@ -5,7 +5,8 @@ The files `app/src/main/jniLibs/arm64-v8a/libamuled.so` and `libamuleapi.so` are
 ## Source used
 
 - Upstream: <https://github.com/amule-org/amule>
-- Base commit: `f1d4b19ed01d07c6509d2d751219e4a1405c661c`
+- Base release: aMule `3.2.0`, commit `0db738ed62ae660de2970db494976ca592bd878b`
+- Pin (checked by `build-core.sh`): [`core-pin.txt`](core-pin.txt)
 - Local Android/Web UI changes: [`android-core.patch`](android-core.patch)
 - aMule source licence: [GPL-2.0-or-later](../LICENSE.md)
 
@@ -14,11 +15,19 @@ Run these commands from the Android project root to reconstruct the modified sou
 ```sh
 export AMULE_ANDROID_PROJECT="$PWD"
 git clone https://github.com/amule-org/amule.git amule-core
-git -C amule-core checkout f1d4b19ed01d07c6509d2d751219e4a1405c661c
+git -C amule-core checkout 3.2.0
 git -C amule-core apply "$AMULE_ANDROID_PROJECT/native-core/android-core.patch"
 ```
 
-The patch is an ordinary `git diff` against that exact commit. It is not a commit in the upstream aMule repository.
+The patch is an ordinary `git diff` against that tag's commit. It is not a commit in the upstream aMule repository.
+
+To move to a new aMule release:
+
+1. Check out the new tag and record its peeled commit in [`core-pin.txt`](core-pin.txt).
+2. Apply `android-core.patch` to that checkout and resolve any conflicts.
+3. Regenerate `android-core.patch` from the resolved tree.
+
+`build-core.sh` refuses a checkout whose commit or tag does not match the pin, and `build-android-deps.sh` calls it, so the same pin governs a full dependency rebuild.
 
 ## Build configuration used for the included executables
 
@@ -52,11 +61,11 @@ The script prints the `amuled` and `amuleapi` output paths. It does not overwrit
 
 For aMule-only iteration after the dependencies are built, use [`build-core.sh`](build-core.sh) directly and set `AMULE_SOURCE_DIR`, `ANDROID_NDK_HOME`, `PUPNP_ROOT`, `WX_CONFIG`, `BOOST_INCLUDE_DIR`, `CRYPTOPP_INCLUDE_DIR` and `CRYPTOPP_LIBRARY` as shown in that script. The scripts pin source versions and archive digests. Compiler and host differences mean this does not promise bit-for-bit identical executables.
 
-The identifiers below describe the executables currently included in the APK. A fresh native build writes new executables to the aMule build directory and does not overwrite these packaged files; compiler and linker versions can therefore produce different identifiers.
+The identifiers below describe the 3.2.0-based executables packaged in `app/src/main/jniLibs/arm64-v8a/`. A new build writes fresh executables to the aMule build directory and does not overwrite the packaged files; compiler and linker versions can therefore produce different identifiers, so replace the table and the packaged files together.
 
 ## Packaged binary identifiers
 
 | File | ELF Build ID | SHA-256 |
 |---|---|---|
-| `libamuled.so` | `671ecc91f8149690e6f5ea3d058bf43a6c937c06` | `6a29bb83bf4375443386d1eef79b9a7e548975c6cd1e4b4d676b77c5eac8b05b` |
-| `libamuleapi.so` | `a2eb0a518fb0d789dac769eb3af63561ab734dc1` | `c80ac1f6eb0bbed54dde0eac9facb9639852be7eb9c905cccf56ada951f8420d` |
+| `libamuled.so` | `9a7e30e75c5dc6fcb18f7c0146038f7dda3cb9b8` | `2aa7db30a484c844a17c0d2fc7bf5e2acb48e259476207525771ea586fd2a9bd` |
+| `libamuleapi.so` | `5060c1acdbdb31255a680f01abbc41a00d2aa150` | `027a2504b205151e149a487178b10764cc59a65ccab213f51169aa4791d80d68` |

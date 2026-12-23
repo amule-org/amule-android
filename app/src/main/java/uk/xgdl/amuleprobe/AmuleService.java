@@ -13,6 +13,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.IBinder;
 import android.text.format.Formatter;
 
@@ -27,6 +28,11 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -181,6 +187,7 @@ public final class AmuleService extends Service {
             }
             android.content.SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
             boolean remote = prefs.getBoolean(REMOTE_ENABLED, false);
+            if (!remote) writeAllowedRemoteDirectories(config);
             String ecPassword;
             String ecHost;
             int ecPort;
@@ -225,10 +232,19 @@ public final class AmuleService extends Service {
                         "--ec-config", "--enable-stdin", "--log-stdout");
                 daemonBuilder.redirectErrorStream(true).redirectOutput(daemonLog);
                 if (stopRequested) return;
-                daemon = daemonBuilder.start();
-                daemon.getOutputStream().write((ecPassword + "\n").getBytes("UTF-8"));
-                daemon.getOutputStream().close();
-
+                daemon = startDaemon(daemonBuilder, ecPassword);
+                String stale = staleDaemonReason(daemon, daemonLog);
+                if (stale != null) {
+                    // A process killed before it could stop its children (an in-place update,
+                    // or a launch with no activity behind it) still owns the instance lock and
+                    // the control port. The new daemon exits at once and the API would attach
+                    // to the stale one, so replace both.
+                    android.util.Log.w(TAG, "Replacing the daemon: " + stale);
+                    stopProcess(daemon);
+                    daemon = null;
+                    stopAbandonedChildren(daemonBinary, new File(config, "muleLock"));
+                    daemon = startDaemon(daemonBuilder, ecPassword);
+                }
                 if (!waitForPort(4712, 30000)) throw new IOException("aMule daemon did not open its control port");
             }
 
@@ -240,6 +256,7 @@ public final class AmuleService extends Service {
                 throw new IOException("Could not initialise the aMule web login");
             }
 
+            reapAbandonedApi(apiBinary);
             startWebApiWithRetry(apiBinary, config, !remote);
 
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -421,6 +438,7 @@ public final class AmuleService extends Service {
             stopProcess(api);
             api = null;
             if (stopRequested) return;
+            reapAbandonedApi(apiBinary);
             startWebApiWithRetry(apiBinary, config, !remote);
             if (!remote && (daemon == null || !daemon.isAlive())) {
                 throw new IOException("aMule daemon stopped during web interface recovery");
@@ -527,6 +545,213 @@ public final class AmuleService extends Service {
         return false;
     }
 
+    /** Null when the started daemon owns the app, or why it clearly does not.
+     *
+     *  <p>Only a daemon that merely failed to win the lock still runs while owning the port,
+     *  which makes a waitForPort() check pass. Two things give it away: it exits at once, or
+     *  its stdio is not the log this process just opened (we set only the child end of the
+     *  redirect, so a fresh handle reads back as the log; one inherited across an in-place
+     *  update names the previous install's path). The comparison resolves both paths first:
+     *  /proc reports /data/data, while getFilesDir() returns /data/user/0, and those are the
+     *  same directory through a symlink. */
+    private String staleDaemonReason(Process started, File log) {
+        try {
+            Thread.sleep(2500);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        if (started == null || !started.isAlive()) return "the new daemon exited at once";
+        try {
+            Process readlink = new ProcessBuilder("readlink", "/proc/" + processId(started) + "/fd/1")
+                    .redirectErrorStream(true).start();
+            String target;
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    readlink.getInputStream(), StandardCharsets.UTF_8))) {
+                target = reader.readLine();
+            }
+            readlink.waitFor(5, TimeUnit.SECONDS);
+            if (target == null
+                    || !canonicalPath(target.trim()).equals(canonicalPath(log.getAbsolutePath()))) {
+                return "it is a leftover holding the instance lock (stdout " + (target == null ? "unreadable" : target.trim()) + ")";
+            }
+        } catch (IOException | InterruptedException ignored) {
+            return null;
+        }
+        return null;
+    }
+
+    private static String canonicalPath(String path) {
+        try {
+            return new File(path).getCanonicalPath();
+        } catch (IOException ignored) {
+            return path;
+        }
+    }
+
+    /** Process.pid() is API 26, but the app's minimum is 33 and this keeps the call sites
+     *  simple; the field has been there since Process was introduced. */
+    private static String processId(Process process) {
+        if (process == null) return null;
+        try {
+            java.lang.reflect.Field field = process.getClass().getDeclaredField("pid");
+            field.setAccessible(true);
+            return String.valueOf(field.getInt(process));
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
+    }
+
+    private Process startDaemon(ProcessBuilder builder, String ecPassword) throws IOException {
+        Process started = builder.start();
+        started.getOutputStream().write((ecPassword + "\n").getBytes(StandardCharsets.UTF_8));
+        started.getOutputStream().close();
+        return started;
+    }
+
+    /** Runs just before the API starts, for the case where the daemon holds its control port
+     *  but a leftover API from an earlier process still holds the web port. */
+    private void reapAbandonedApi(File apiBinary) {
+        if (api != null || !isPortOpen(4713)) return;
+        android.util.Log.w(TAG, "Port 4713 is held without a known API process; stopping the orphan");
+        stopAbandonedChildren(apiBinary, null);
+    }
+
+    /** Stops a process left behind by an earlier app process.
+     *
+     *  <p>A process that dies without stopping its children -- an in-place update, or one
+     *  killed from outside -- leaves a daemon holding `amuled`'s instance lock and control
+     *  port. The next daemon exits at once on the lock and the API talks to the stale core,
+     *  so the leftovers have to go before anything is started.
+     *
+     *  <p>Leftovers from a previous install can run under a path the current app cannot
+     *  list (`ps` in the app's SELinux domain only shows its own processes), so the daemon
+     *  is found through the pid it records in `muleLock` instead. The API keeps no lock
+     *  file, but a leftover API runs in the app's own domain and is visible to `ps`. Both
+     *  routes match on the executable name so a recycled pid is not killed by accident.
+     *
+     *  <p>Under the emulator's binfmt translation the recorded process is the runner and
+     *  the binary runs in a worker beneath it; the worker is stopped with its parent, since
+     *  the parent would otherwise respawn nothing and keep the ports.
+     *
+     *  @param lock the file naming the process to stop, or null to use the process list
+     *  @return whether anything was stopped */
+    private boolean stopAbandonedChildren(File binary, File lock) {
+        if (binary == null) return false;
+        Map<String, String> children = new HashMap<>();
+        List<String> pids = new ArrayList<>();
+        for (String[] row : processRows()) {
+            if (lock == null && runsBinary(row[2], row[3], binary.getName())) pids.add(row[0]);
+            String existing = children.get(row[1]);
+            children.put(row[1], existing == null ? row[0] : existing + " " + row[0]);
+        }
+        if (lock != null) {
+            String locked = lockedProcessId(lock, binary);
+            if (locked == null) {
+                // A lock whose process is gone still refuses the next daemon, so clear it.
+                if (recordedPid(lock) != null) lock.delete();
+                return false;
+            }
+            pids.add(locked);
+        }
+        if (pids.isEmpty()) return false;
+        for (String pid : pids) {
+            String extra = children.get(pid);
+            if (extra != null) pids.addAll(java.util.Arrays.asList(extra.split(" ")));
+        }
+        String list = String.join(" ", pids);
+        android.util.Log.w(TAG, "Stopping abandoned " + binary.getName() + " process(es): " + list);
+        try {
+            new ProcessBuilder("sh", "-c", "kill -9 " + list).inheritIO().start().waitFor(10, TimeUnit.SECONDS);
+        } catch (IOException | InterruptedException failed) {
+            return false;
+        }
+        // The daemon refuses to start while muleLock names a pid that is gone, unlike the
+        // kernel, which frees the port a moment after the process dies.
+        if (lock != null && lock.exists() && !pidAlive(pids.get(0))) lock.delete();
+        for (int i = 0; i < 25 && (isPortOpen(4712) || isPortOpen(4713)); i++) {
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            }
+        }
+        return true;
+    }
+
+    /** PID, PPID, first two argv entries for every process the app can see. */
+    private static List<String[]> processRows() {
+        List<String[]> rows = new ArrayList<>();
+        Process ps;
+        try {
+            ps = new ProcessBuilder("ps", "-A", "-w", "-o", "PID,PPID,ARGS").redirectErrorStream(true).start();
+        } catch (IOException failed) {
+            return rows;
+        }
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                ps.getInputStream(), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                String[] parts = line.trim().split("\\s+", 5);
+                if (parts.length < 4) continue;
+                rows.add(new String[] { parts[0], parts[1], parts[2], parts[3] });
+            }
+        } catch (IOException ignored) {
+            // keep the rows read so far
+        }
+        return rows;
+    }
+
+    private static boolean runsBinary(String runner, String argument, String name) {
+        return runner.substring(runner.lastIndexOf('/') + 1).equals(name)
+                || argument.substring(argument.lastIndexOf('/') + 1).equals(name);
+    }
+
+    private static boolean pidAlive(String pid) {
+        return new File("/proc", pid).exists();
+    }
+
+    /** The pid in the lock file, once a daemon has written it, or null if it never comes or
+     *  belongs to something else. The file can lag the process that writes it. */
+    private static String lockedProcessId(File lock, File binary) {
+        long waitUntil = System.currentTimeMillis() + 3000;
+        while (true) {
+            String pid = lockPid(lock, binary);
+            if (pid != null) return pid;
+            if (System.currentTimeMillis() >= waitUntil) return null;
+            try {
+                Thread.sleep(150);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+    }
+
+    private static String recordedPid(File lock) {
+        try {
+            String pid = new String(java.nio.file.Files.readAllBytes(lock.toPath()),
+                    StandardCharsets.UTF_8).split("\n")[0].trim();
+            return pid.matches("\\d+") ? pid : null;
+        } catch (IOException | SecurityException ignored) {
+            return null;
+        }
+    }
+
+    private static String lockPid(File lock, File binary) {
+        String pid = recordedPid(lock);
+        if (pid == null) return null;
+        try {
+            String stat = new String(java.nio.file.Files.readAllBytes(
+                    java.nio.file.Paths.get("/proc", pid, "stat")), StandardCharsets.UTF_8);
+            String name = stat.substring(stat.indexOf('(') + 1, stat.lastIndexOf(')'));
+            // A locked entry names the daemon, or the binfmt runner on top of it.
+            return name.equals(binary.getName()) || name.startsWith("ndk_translation_program_runner") ? pid : null;
+        } catch (IOException | SecurityException | IndexOutOfBoundsException ignored) {
+            return null;
+        }
+    }
+
     private static void stopProcess(Process process) {
         if (process == null || !process.isAlive()) return;
         process.destroy();
@@ -555,6 +780,27 @@ public final class AmuleService extends Service {
                 || !file.setReadable(true, true) || !file.setWritable(true, true)) {
             throw new IOException("Could not restrict permissions on " + file.getName());
         }
+    }
+
+    private void writeAllowedRemoteDirectories(File config) throws IOException {
+        File allowed = new File(config, "allowed-remote-dirs.dat");
+        LinkedHashSet<String> roots = new LinkedHashSet<>();
+        if (allowed.isFile()) {
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                    new FileInputStream(allowed), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    line = line.trim();
+                    if (!line.isEmpty()) roots.add(line);
+                }
+            }
+        }
+        roots.add(config.getAbsolutePath());
+        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        if (downloads != null) roots.add(downloads.getAbsolutePath());
+        StringBuilder text = new StringBuilder();
+        for (String root : roots) text.append(root).append('\n');
+        writePrivateFile(allowed, text.toString());
     }
 
     private void createNotificationChannel() {

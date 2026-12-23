@@ -217,7 +217,8 @@ final class NativeStrings {
                 {"Known clients  ·  ", "已知客户端  ·  "},
                 {"This session  ·  downloaded ", "本次会话  ·  已下载 "}, {"Uploaded this session ", "本次会话已上传 "},
                 {"Downloaded ", "已下载 "}, {"Upload: ", "上传："}, {"Download: ", "下载："},
-                {"aMule daemon: ", "aMule 守护进程："}, {"Last checked: ", "上次检查："},
+                {"Bundled core: ", "内置核心："}, {"Connected core: ", "已连接核心："},
+                {"Last checked: ", "上次检查："},
                 {"Update available: ", "有可用更新："}, {"Priority: ", "优先级："}, {"Status: ", "状态："}
         };
         for (String[] prefix : prefixes) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a release APK signed with the app's release key and rotation lineage."""
+"""Build a release APK signed with the release key and write SHA256SUMS.txt beside it."""
 
 import hashlib
 import json
@@ -84,8 +84,13 @@ def main() -> int:
     )
     subprocess.run([str(apksigner), "verify", "--verbose", str(target)], cwd=ROOT, check=True)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    checksum_file = output_dir / "SHA256SUMS.txt"
+    checksum_file.unlink(missing_ok=True)
+    # The two-space separator marks text mode in coreutils, so `sha256sum -c` accepts it.
+    checksum_file.write_text(f"{digest}  {target.name}\n", encoding="ascii")
     print(f"Release APK: {target}")
     print(f"SHA-256: {digest}")
+    print(f"Checksums: {checksum_file}")
     return 0
 
 

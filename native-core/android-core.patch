@@ -18,21 +18,22 @@ index 5a1a730a5..a5edbdbc9 100644
  
  if (NOT UPNP_CONFIG)
 diff --git a/src/OtherFunctions.cpp b/src/OtherFunctions.cpp
-index 0011dba8f..13fff1f7d 100644
+index dcfa210b1..4edc8a2e8 100644
 --- a/src/OtherFunctions.cpp
 +++ b/src/OtherFunctions.cpp
-@@ -46,7 +46,10 @@
+@@ -46,8 +46,11 @@
  #include "OtherFunctions.h" // Interface declarations
  
  #include <clocale> // Needed for setlocale
 +#include <cstdio>
 +#include <cstring>
  #include <map>
+ #include <set>
 +#include <stdexcept>
  
  #ifdef __WXBASE__
  #include <cerrno>
-@@ -1562,19 +1565,21 @@ CMD4Hash GetPassword(bool allowEmptyPassword)
+@@ -1672,19 +1675,21 @@ CMD4Hash GetPassword(bool allowEmptyPassword)
  {
  	wxString pass_plain;
  	CMD4Hash password;
@@ -59,7 +60,7 @@ index 0011dba8f..13fff1f7d 100644
  #endif
  	wxCHECK2(password.Decode(MD5Sum(pass_plain).GetHash()), /* Do nothing. */);
 diff --git a/src/amule.cpp b/src/amule.cpp
-index 67ca30bbf..7e4058db7 100644
+index aa49cd3fd..210037b53 100644
 --- a/src/amule.cpp
 +++ b/src/amule.cpp
 @@ -29,6 +29,11 @@
@@ -74,7 +75,7 @@ index 67ca30bbf..7e4058db7 100644
  #include <set> // Needed for std::set (OnVerifyLocalDataFinished)
  #include <wx/process.h>
  #include <wx/sstream.h>
-@@ -662,6 +667,46 @@ bool CamuleApp::OnInit()
+@@ -729,6 +734,46 @@ bool CamuleApp::OnInit()
  	const wxLongLong prefsStart = wxGetUTCTimeMillis();
  #endif
  	glob_prefs = new CPreferences();
@@ -122,10 +123,10 @@ index 67ca30bbf..7e4058db7 100644
  	const wxLongLong prefsDoneAt = wxGetUTCTimeMillis();
  #endif
 diff --git a/src/amuled.cpp b/src/amuled.cpp
-index 6192a2409..da3e473d5 100644
+index 5c3bdf4ff..fb358176c 100644
 --- a/src/amuled.cpp
 +++ b/src/amuled.cpp
-@@ -52,6 +52,7 @@
+@@ -53,6 +53,7 @@
  #include <wx/utils.h>
  
  #include <common/LocaleInit.h>  // Needed for aMuleInitLocale()
@@ -133,10 +134,10 @@ index 6192a2409..da3e473d5 100644
  #include "Preferences.h"        // Needed for CPreferences
  #include "PartFile.h"           // Needed for CPartFile
  #include "PartFileHashThread.h" // Needed for EVT_PARTFILE_HASH_RESULT
-@@ -181,7 +182,23 @@ int main(int argc, char **argv)
+@@ -246,7 +247,23 @@ int main(int argc, char **argv)
+ 	if (AmuledWantsDaemonFork(argc, argv)) {
  		AmuledDaemonizeEarly();
  	}
- #endif
 -	const int rc = wxEntry(argc, argv);
 +	int rc;
 +#ifdef __ANDROID__
@@ -155,11 +156,11 @@ index 6192a2409..da3e473d5 100644
 +#else
 +	rc = wxEntry(argc, argv);
 +#endif
- 	// wx before 3.2.7 cannot set the status of a --configure-* run, so it is applied here.
- 	const int configured = CamuleAppCommon::ConfigureExitCode();
- 	return configured >= 0 ? configured : rc;
+ #endif
+ 	// Startup stopped before InitCommon reported, for example because another instance holds
+ 	// the config. Nothing reached a log file, so hand the launcher what was logged: it is what
 diff --git a/src/libs/common/StringFunctions.h b/src/libs/common/StringFunctions.h
-index 03aa2e50e..ff74288df 100644
+index a3ff04cc7..962fd4d8b 100644
 --- a/src/libs/common/StringFunctions.h
 +++ b/src/libs/common/StringFunctions.h
 @@ -58,7 +58,11 @@ Unicode2CharBuf unicode2char(const wxChar *x);
@@ -175,10 +176,10 @@ index 03aa2e50e..ff74288df 100644
  inline Char2UnicodeBuf char2unicode(const char *x)
  {
 diff --git a/src/webapi/App.cpp b/src/webapi/App.cpp
-index c6524938c..7b97c10e0 100644
+index 2971e68e3..95e5a4f85 100644
 --- a/src/webapi/App.cpp
 +++ b/src/webapi/App.cpp
-@@ -43,6 +43,7 @@
+@@ -44,6 +44,7 @@
  
  #include <wx/cmdline.h>
  #include <wx/log.h>
@@ -186,7 +187,7 @@ index c6524938c..7b97c10e0 100644
  
  #include <atomic>
  #include <chrono>
-@@ -51,6 +52,7 @@
+@@ -52,6 +53,7 @@
  #include <cstdlib>
  #include <iostream>
  #include <thread>
@@ -194,7 +195,7 @@ index c6524938c..7b97c10e0 100644
  
  // mallopt. Guarded because macOS has no <malloc.h>; M_ARENA_MAX below then
  // gates the call on the libc actually providing it.
-@@ -60,7 +62,11 @@
+@@ -61,7 +63,11 @@
  #endif
  #endif
  
@@ -206,7 +207,7 @@ index c6524938c..7b97c10e0 100644
  
  namespace
  {
-@@ -796,3 +802,22 @@ class CMuleNotiferBase;
+@@ -859,3 +865,22 @@ class CMuleNotiferBase;
  void HandleNotification(const CMuleNotiferBase &) {}
  void HandleNotificationAlways(const CMuleNotiferBase &) {}
  } // namespace MuleNotify
@@ -229,11 +230,107 @@ index c6524938c..7b97c10e0 100644
 +	return wxEntry(argc, wideArgv.data());
 +}
 +#endif
+diff --git a/src/webapi/State.h b/src/webapi/State.h
+index 0cec9e485..c88818ca4 100644
+--- a/src/webapi/State.h
++++ b/src/webapi/State.h
+@@ -1405,8 +1405,14 @@ public:
+ 	{
+ 		if (it == m_files.end() || it->second.hash == hash)
+ 			return;
+-		DropRows(it->first, it->second.hash);
++		const std::string old_hash = it->second.hash;
++		const bool restore_download = DropRow(m_download_by_hash, old_hash, it->first);
++		const bool restore_shared = DropRow(m_shared_by_hash, old_hash, it->first);
+ 		it->second.hash = std::move(hash);
++		if (restore_download)
++			RestoreRow(m_download_by_hash, old_hash, false);
++		if (restore_shared)
++			RestoreRow(m_shared_by_hash, old_hash, true);
+ 		Reindex(it);
+ 	}
+ 
+@@ -1430,8 +1436,15 @@ public:
+ 
+ 	iterator erase(iterator it)
+ 	{
+-		DropRows(it->first, it->second.hash);
+-		return m_files.erase(it);
++		const std::string hash = it->second.hash;
++		const bool restore_download = DropRow(m_download_by_hash, hash, it->first);
++		const bool restore_shared = DropRow(m_shared_by_hash, hash, it->first);
++		auto next = m_files.erase(it);
++		if (restore_download)
++			RestoreRow(m_download_by_hash, hash, false);
++		if (restore_shared)
++			RestoreRow(m_shared_by_hash, hash, true);
++		return next;
+ 	}
+ 
+ 	void clear()
+@@ -1469,13 +1482,30 @@ private:
+ 	//! Point `idx[hash]` at `ecid` when the role applies, and clear the row when it no
+ 	//! longer does -- but only if it still names this entry, since the other entry
+ 	//! sharing this hash may own the row.
+-	static void FileRow(index_type &idx, const std::string &hash, std::uint32_t ecid, bool applies)
++	static bool FileRow(index_type &idx, const std::string &hash, std::uint32_t ecid, bool applies)
+ 	{
+ 		auto it = idx.find(hash);
+ 		if (applies) {
+ 			idx[hash] = ecid;
++			return false;
+ 		} else if (it != idx.end() && it->second == ecid) {
+ 			idx.erase(it);
++			return true;
++		}
++		return false;
++	}
++
++	//! Removing the current hash owner must promote another still-live entry with the
++	//! same hash and role. Without this, a rapid delete/rescan can leave a shared row
++	//! visible in /shared while hash-based details return 404.
++	void RestoreRow(index_type &idx, const std::string &hash, bool shared)
++	{
++		for (const auto &entry : m_files) {
++			const FileSnapshot &file = entry.second;
++			if (file.hash == hash && (shared ? file.is_shared : file.is_downloading)) {
++				idx[hash] = entry.first;
++				return;
++			}
+ 		}
+ 	}
+ 
+@@ -1485,17 +1515,17 @@ private:
+ 	{
+ 		if (it->second.hash.empty())
+ 			return;
+-		FileRow(m_download_by_hash, it->second.hash, it->first, it->second.is_downloading);
+-		FileRow(m_shared_by_hash, it->second.hash, it->first, it->second.is_shared);
++		if (FileRow(m_download_by_hash, it->second.hash, it->first, it->second.is_downloading) &&
++			!it->second.is_downloading)
++			RestoreRow(m_download_by_hash, it->second.hash, false);
++		if (FileRow(m_shared_by_hash, it->second.hash, it->first, it->second.is_shared) &&
++			!it->second.is_shared)
++			RestoreRow(m_shared_by_hash, it->second.hash, true);
+ 	}
+ 
+-	//! Remove every row naming `ecid` under `hash`, in both roles.
+-	void DropRows(std::uint32_t ecid, const std::string &hash)
++	static bool DropRow(index_type &idx, const std::string &hash, std::uint32_t ecid)
+ 	{
+-		if (hash.empty())
+-			return;
+-		FileRow(m_download_by_hash, hash, ecid, false);
+-		FileRow(m_shared_by_hash, hash, ecid, false);
++		return !hash.empty() && FileRow(idx, hash, ecid, false);
+ 	}
+ 
+ 	map_type m_files;
 diff --git a/src/webapi/static/css/app.css b/src/webapi/static/css/app.css
-index 33caa0657..ec13f72a5 100644
+index 2b73eda3e..cbcb2bbea 100644
 --- a/src/webapi/static/css/app.css
 +++ b/src/webapi/static/css/app.css
-@@ -750,6 +750,15 @@ table.data.virtual td.name .name-select { width: 100%; max-width: 100%; }
+@@ -778,6 +778,15 @@ table.data.virtual td.name .name-select { width: 100%; max-width: 100%; }
    display: flex; flex-direction: column;
  }
  
@@ -250,7 +347,7 @@ index 33caa0657..ec13f72a5 100644
  .row-active td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
  .row-active, .row-active:hover { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 diff --git a/src/webapi/static/js/charts.js b/src/webapi/static/js/charts.js
-index 9d4a81078..00b11fd44 100644
+index c2216d6f5..fcf43bd0e 100644
 --- a/src/webapi/static/js/charts.js
 +++ b/src/webapi/static/js/charts.js
 @@ -137,7 +137,6 @@ function draw(cv, g, [xs, ...series], hover) {
@@ -276,8 +373,8 @@ index 9d4a81078..00b11fd44 100644
    for (let v = 0; v <= yMax; v += step) ticks.push([v, tickLabel(v)]);
 +  if (!ticks.length || ticks[ticks.length - 1][0] < yMax) ticks.push([yMax, tickLabel(yMax)]);
  
-   // Left gutter sized to the widest label (+ 6px gap + 6px margin) instead of a
-   // fixed width, so short numeric axes don't waste horizontal space.
+   // Include the unit caption as well as tick labels in the left gutter
+   // (+ 6px gap + 6px margin), so even an all-zero speed axis fits its unit.
 @@ -158,9 +165,6 @@ function draw(cv, g, [xs, ...series], hover) {
    for (const [, label] of ticks) labelW = Math.max(labelW, ctx.measureText(label).width);
    const x0 = Math.ceil(labelW) + 12;
@@ -287,19 +384,25 @@ index 9d4a81078..00b11fd44 100644
 -  const y1 = h - GUTTER_BOTTOM;
    const sx = (i) => x0 + (n < 2 ? 0 : (i / (n - 1)) * (x1 - x0));
    const sy = (v) => y1 - (v / yMax) * (y1 - y0);
-
+ 
 diff --git a/src/SearchList.cpp b/src/SearchList.cpp
-index c10235db5..143d5ab8c 100644
+index 7326e7cce..abe7063c4 100644
 --- a/src/SearchList.cpp
 +++ b/src/SearchList.cpp
-@@ -345,4 +345,10 @@ void CSearchList::RemoveResults(wxUIntPtr searchID)
+@@ -160,8 +160,14 @@ void CSearchList::RemoveResults(wxUIntPtr searchID)
+ 		Notify_Search_Removed(searchID);
  	}
  
- 	// removed owns the detached results until all notifications have returned.
+-	// removed owns the detached results until all notifications have returned. The dirty
+-	// state is flushed by the core timer, avoiding a full rewrite for every close/eviction.
++	// removed owns the detached results until all notifications have returned.
 +	// Persist the new set now as well as at shutdown. Android can restart the
 +	// daemon after the UI closes a search; without this write, StoredSearches.met
 +	// still contains the pre-close snapshot and LoadSearches() resurrects the tab.
++	// The core timer's dirty flush remains the general path.
 +	if (!m_shuttingDown) {
 +		StoreSearches();
 +	}
  }
+ 
+ const wxChar *const CSearchList::s_storedSearchesFilename = wxT("StoredSearches.met");

@@ -195,11 +195,7 @@ final class CompletedDownloadExporter {
             finishMove(source, sourcePath, marker, token);
             Log.i(TAG, "Moved completed file to Downloads/aMule/Complete: " + displayName);
         } catch (Exception error) {
-            try {
-                resolver.delete(destination, null, null);
-            } finally {
-                clearPendingExport(sourcePath);
-            }
+            clearPendingExport(sourcePath);
             throw error;
         } finally {
             if (token != null) logout(token);

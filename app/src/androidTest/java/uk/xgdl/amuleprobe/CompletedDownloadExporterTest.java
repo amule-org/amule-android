@@ -60,6 +60,7 @@ public final class CompletedDownloadExporterTest {
     private ServerSocket apiSocket;
     private Thread apiThread;
     private volatile boolean serving;
+    private volatile boolean rejectShareDirectories;
     private final Set<String> sharedDirectories = new HashSet<>();
 
     @Before
@@ -70,6 +71,7 @@ public final class CompletedDownloadExporterTest {
         cleanMediaStoreRows();
         for (File file : filesWithPrefix()) assertTrue(file.delete());
         context.getSharedPreferences(AmuleService.PREFS, Context.MODE_PRIVATE).edit().clear().commit();
+        rejectShareDirectories = false;
         context.getSharedPreferences(AmuleService.PREFS, Context.MODE_PRIVATE).edit()
                 .putString(AmuleService.ADMIN_PASSWORD, "export-test-password").commit();
         apiSocket = new ServerSocket(4713, 8, InetAddress.getByName("127.0.0.1"));
@@ -115,6 +117,26 @@ public final class CompletedDownloadExporterTest {
 
         assertTrue("The private original must survive a failed copy", source.isFile());
         assertEquals("A failed export must not leave a MediaStore row", 0, countRows(name));
+    }
+
+    @Test
+    public void testShareRejectionKeepsPublishedCopyAndRetries() throws Exception {
+        String name = PREFIX + "share-retry.txt";
+        File source = source(name, "published but share rejected".getBytes(StandardCharsets.UTF_8));
+        rejectShareDirectories = true;
+
+        scanToStability(new CompletedDownloadExporter(context, incoming));
+
+        assertTrue("A share refusal must keep the private original", source.isFile());
+        List<String> names = namesInDownloads();
+        assertTrue("The published copy should remain accessible: " + names, names.contains(name));
+
+        rejectShareDirectories = false;
+        scanToStability(new CompletedDownloadExporter(context, incoming));
+
+        assertFalse("The private original should be removed after sharing succeeds", source.exists());
+        names = namesInDownloads();
+        assertEquals("Sharing retry should keep one published file: " + names, 1, names.size());
     }
 
     @Test
@@ -380,6 +402,13 @@ public final class CompletedDownloadExporterTest {
         if (path.endsWith("/share_directories") && method.equals("POST")) {
             JSONObject request = new JSONObject(new String(requestBody, StandardCharsets.UTF_8));
             String directory = request.getString("path");
+            if (rejectShareDirectories) {
+                return new JSONObject().put("results", new JSONArray().put(
+                        new JSONObject().put("id", directory).put("ok", false)
+                                .put("error", new JSONObject()
+                                        .put("code", "path_not_allowed")
+                                        .put("message", "outside the folders the daemon allows (configured on the daemon)"))));
+            }
             sharedDirectories.add(directory);
             return new JSONObject().put("results", new JSONArray().put(
                     new JSONObject().put("id", directory).put("ok", true)));

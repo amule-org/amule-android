@@ -148,7 +148,13 @@ public final class MainActivity extends Activity {
     private JSONObject aboutVersionInfo;
     private String aboutVersionError;
     private boolean aboutVersionLoading;
+    /** True while the GitHub release check runs, so the button cannot fire twice. */
     private boolean aboutUpdateCheckRunning;
+    /** GitHub release found by the app check. Null means current, failed or not checked. */
+    private AppUpdateChecker.Result aboutAppUpdate;
+    /** True once a check has completed and found nothing newer. */
+    private boolean aboutAppUpdateChecked;
+    private String aboutAppUpdateError;
     private int activeSearchId;
     private final Map<Integer, SearchUiState> searchUiStates = new HashMap<>();
     private final Map<String, Integer> pageScrollPositions = new HashMap<>();
@@ -4909,7 +4915,8 @@ public final class MainActivity extends Activity {
         if (category.startsWith("remote_controls.external_connections")) return true;
         return key.equals("daemon_host_name") || key.equals("user_hash")
                 || key.equals("password_set") || key.equals("download_in_progress") || key.equals("loaded_source")
-                || key.equals("db_path") || key.equals("db_loaded") || key.equals("last_update_status");
+                || key.equals("db_path") || key.equals("db_loaded") || key.equals("last_update_status")
+                || (category.equals("directories") && key.equals("allowed_remote_roots"));
     }
 
     private static boolean isPasswordPreference(String path) {
@@ -5405,12 +5412,35 @@ public final class MainActivity extends Activity {
         versionText.setGravity(Gravity.CENTER);
         about.addView(versionText, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // The bundled core only changes with the APK, so the app release is the update a
+        // user can act on. The core versions below stay informational.
+        if (aboutAppUpdate != null) {
+            TextView available = bodyText("App update available: " + aboutAppUpdate.latestVersion);
+            available.setTextColor(0xffa13a34);
+            about.addView(available);
+        } else if (aboutAppUpdateError != null) {
+            about.addView(bodyText("Could not check for app updates: " + aboutAppUpdateError));
+        } else if (aboutAppUpdateChecked) {
+            about.addView(bodyText("This is the latest app version."));
+        }
+        Button check = button(aboutUpdateCheckRunning
+                ? "Checking for updates…" : "Check for updates", false);
+        check.setEnabled(!aboutUpdateCheckRunning);
+        check.setOnClickListener(view -> checkForUpdates());
+        about.addView(check, marginParams(0, 8, 0, 0));
+        if (aboutAppUpdate != null && aboutAppUpdate.releaseUrl != null) {
+            Button open = button("Open release page", false);
+            open.setOnClickListener(view -> openReleasePage());
+            about.addView(open, marginParams(0, 6, 0, 0));
+        }
         pageContent.addView(about, marginParams(0, 0, 0, 10));
 
         LinearLayout versions = card();
-        TextView versionsTitle = bodyText("Core versions");
+        TextView versionsTitle = bodyText("Core and API versions");
         versionsTitle.setTextColor(INK); versionsTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         versions.addView(versionsTitle);
+        // Fixed at build time: this is what the APK ships and cannot change without it.
+        versions.addView(bodyText("Bundled core: " + getString(R.string.bundled_core_version)));
         if (aboutVersionInfo == null) {
             versions.addView(bodyText(aboutVersionError == null
                     ? (aboutVersionLoading ? "Loading version information…" : "Version information has not loaded.")
@@ -5424,26 +5454,11 @@ public final class MainActivity extends Activity {
             String apiVersion = aboutVersionInfo.optString("amuleapi_version", "Unknown");
             String daemonVersion = aboutVersionInfo.optString("daemon_version", "Not connected");
             versions.addView(bodyText("aMule API: " + apiVersion));
-            versions.addView(bodyText("aMule daemon: " + daemonVersion));
+            versions.addView(bodyText("Connected core: " + daemonVersion));
             versions.addView(bodyText("API version: " + aboutVersionInfo.optString("api_version", "Unknown")));
             if (!daemonVersion.isEmpty() && !daemonVersion.equals("Not connected") && !daemonVersion.equals(apiVersion)) {
-                TextView mismatch = bodyText("The API and daemon versions do not match.");
+                TextView mismatch = bodyText("The API and core versions do not match.");
                 mismatch.setTextColor(0xffa13a34); versions.addView(mismatch);
-            }
-            JSONObject update = aboutVersionInfo.optJSONObject("update");
-            if (update != null && update.optBoolean("check_enabled")) {
-                if (update.optBoolean("available")) {
-                    versions.addView(bodyText("Update available: " + update.optString("latest_version", "")));
-                } else if (update.optBoolean("checked")) {
-                    versions.addView(bodyText("No newer version was found."));
-                }
-                if (update.has("last_checked_at")) {
-                    versions.addView(bodyText("Last checked: " + dateTime(update.optLong("last_checked_at"))));
-                }
-                Button check = button(aboutUpdateCheckRunning ? "Checking for updates…" : "Check for updates", false);
-                check.setEnabled(!aboutUpdateCheckRunning);
-                check.setOnClickListener(view -> checkForUpdates());
-                versions.addView(check, marginParams(0, 6, 0, 0));
             }
         }
         pageContent.addView(versions, marginParams(0, 0, 0, 10));
@@ -5508,36 +5523,52 @@ public final class MainActivity extends Activity {
         }, "aMule-native-version-info").start();
     }
 
+    /** Checks GitHub for a newer app release. The core only changes with an APK. */
     private void checkForUpdates() {
-        if (api == null || aboutUpdateCheckRunning) return;
+        if (aboutUpdateCheckRunning) return;
+        String version = "0";
+        try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
+        String current = version;
         aboutUpdateCheckRunning = true;
+        aboutAppUpdateError = null;
         renderCurrentPage();
         new Thread(() -> {
             try {
-                api.post("version/check", new JSONObject());
-                Thread.sleep(2000);
-                JSONObject info = api.get("version");
+                AppUpdateChecker.Result result = AppUpdateChecker.findNewer(current);
                 handler.post(() -> {
-                    aboutVersionInfo = info;
-                    aboutVersionError = null;
+                    aboutAppUpdate = result;
+                    aboutAppUpdateChecked = result == null;
+                    aboutAppUpdateError = null;
                     aboutUpdateCheckRunning = false;
                     if (selectedPage.equals("About")) renderCurrentPage();
-                    nativeToast( "Update check complete", Toast.LENGTH_SHORT).show();
+                    if (result != null) {
+                        nativeToast("App update available: " + result.latestVersion, Toast.LENGTH_LONG).show();
+                    } else {
+                        nativeToast("The app is up to date", Toast.LENGTH_SHORT).show();
+                    }
                 });
             } catch (Exception error) {
-                boolean rateLimited = error.getMessage() != null && error.getMessage().contains("(HTTP 429)");
-                String message = rateLimited
-                        ? "Too many requests — please wait before retrying."
-                        : error.getMessage();
                 handler.post(() -> {
-                    aboutVersionError = message;
+                    aboutAppUpdate = null;
+                    aboutAppUpdateChecked = false;
+                    aboutAppUpdateError = error.getMessage();
                     aboutUpdateCheckRunning = false;
                     if (selectedPage.equals("About")) renderCurrentPage();
-                    nativeToast(rateLimited ? message : "Could not check for updates: " + message,
-                            Toast.LENGTH_LONG).show();
+                    nativeToast("Could not check for app updates", Toast.LENGTH_LONG).show();
                 });
             }
-        }, "aMule-native-update-check").start();
+        }, "aMule-app-update-check").start();
+    }
+
+    private void openReleasePage() {
+        if (aboutAppUpdate == null || aboutAppUpdate.releaseUrl == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse(aboutAppUpdate.releaseUrl)));
+        } catch (android.content.ActivityNotFoundException error) {
+            nativeToast("No browser is available to open the release page", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void updateFooter(String error) {
@@ -5626,14 +5657,13 @@ public final class MainActivity extends Activity {
             case "Add to downloads": case "Reload shared files": case "Refresh all media metadata":
             case "Set selected priority": case "Verify": case "Add friend": case "Remove friend slot":
             case "Set friend slot": case "Remove friend": case "Bootstrap from node": case "Send":
-            case "Apply credential changes": case "Check for updates": case "Edit remote details":
+            case "Apply credential changes": case "Edit remote details":
                 return true;
             default:
                 break;
         }
         if (label.startsWith("Download selected  ·  ") || label.startsWith("Actions for ")) return true;
         if (label.startsWith("Priority: ")) return true;
-        if (label.startsWith("Checking for updates")) return true;
         if (label.equals("Clear log") || label.equals("Clear aMule log")) return true;
         return false;
     }

@@ -33,12 +33,23 @@ done
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_dir="${AMULE_BUILD_DIR:-$AMULE_SOURCE_DIR/build-android}"
-expected_commit=f1d4b19ed01d07c6509d2d751219e4a1405c661c
-actual_commit="$(git -C "$AMULE_SOURCE_DIR" rev-parse HEAD)"
-if [[ "$actual_commit" != "$expected_commit" ]]; then
-  printf 'Expected aMule commit %s, found %s.\n' "$expected_commit" "$actual_commit" >&2
+pin_file="$repo_root/native-core/core-pin.txt"
+expected_tag="$(sed -n 's/^tag=//p' "$pin_file")"
+expected_commit="$(sed -n 's/^commit=//p' "$pin_file")"
+if [[ -z "$expected_tag" || -z "$expected_commit" ]]; then
+  printf 'Could not read tag and commit from %s.\n' "$pin_file" >&2
   exit 2
 fi
+actual_commit="$(git -C "$AMULE_SOURCE_DIR" rev-parse HEAD)"
+if [[ "$actual_commit" != "$expected_commit" ]]; then
+  printf 'Expected aMule commit %s (%s), found %s.\n' "$expected_commit" "$expected_tag" "$actual_commit" >&2
+  exit 2
+fi
+if [[ "$(git -C "$AMULE_SOURCE_DIR" describe --tags --exact-match 2>/dev/null)" != "$expected_tag" ]]; then
+  printf 'HEAD is not tagged %s; check out the pinned release tag.\n' "$expected_tag" >&2
+  exit 2
+fi
+printf 'Building aMule core %s (%s) with the Android patch.\n' "$expected_tag" "${expected_commit:0:7}"
 if ! git -C "$AMULE_SOURCE_DIR" apply --reverse --check "$repo_root/native-core/android-core.patch"; then
   printf 'The Android patch is not applied cleanly to %s.\n' "$AMULE_SOURCE_DIR" >&2
   exit 2

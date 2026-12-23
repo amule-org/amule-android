@@ -1,0 +1,6 @@
+# Pinned aMule core used by the bundled amuled and amuleapi executables.
+# Bump the tag and commit below together, then rebuild with build-core.sh.
+# `commit` is the tag's peeled commit, not the annotated tag object.
+# Both values are checked: the commit must match HEAD, and HEAD must be tagged `tag`.
+tag=3.2.0
+commit=0db738ed62ae660de2970db494976ca592bd878b

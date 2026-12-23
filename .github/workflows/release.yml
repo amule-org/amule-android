@@ -1,0 +1,126 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v6
+
+      - name: Set up JDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Restore Gradle caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties', 'gradle.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
+
+      - name: Validate signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AMULE_RELEASE_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.AMULE_RELEASE_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.AMULE_RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.AMULE_RELEASE_KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          test -n "$KEY_ALIAS"
+          test -n "$STORE_PASSWORD"
+          test -n "$KEY_PASSWORD"
+          if [ "${#KEYSTORE_BASE64}" -lt 100 ]; then
+            echo "AMULE_RELEASE_KEYSTORE_BASE64 does not look like a keystore" >&2
+            exit 1
+          fi
+
+      - name: Prepare signing files
+        env:
+          KEYSTORE_BASE64: ${{ secrets.AMULE_RELEASE_KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.AMULE_RELEASE_KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.AMULE_RELEASE_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.AMULE_RELEASE_KEY_PASSWORD }}
+        run: |
+          umask 077
+          signing_dir="$RUNNER_TEMP/amule-release-signing"
+          rm -rf "$signing_dir"
+          mkdir -p "$signing_dir"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$signing_dir/amule-android-release.jks"
+          cat > "$signing_dir/release-signing.properties" <<EOF
+          storeFile=$signing_dir/amule-android-release.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          echo "AMULE_RELEASE_SIGNING_PROPERTIES=$signing_dir/release-signing.properties" >> "$GITHUB_ENV"
+
+      - name: Build and sign release APK
+        run: |
+          version=$(sed -n 's/^[[:space:]]*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          python3 scripts/build-release-apk.py
+          apk="app/build/outputs/apk/release/amule-android-v${version}.apk"
+          checksum="app/build/outputs/apk/release/SHA256SUMS.txt"
+          test -f "$apk"
+          test -f "$checksum"
+          cp "$apk" "$RUNNER_TEMP/amule-android-v${version}.apk"
+          cp "$checksum" "$RUNNER_TEMP/SHA256SUMS.txt"
+
+      - name: Save signed APK and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-apk-${{ github.ref_name }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/amule-android-v*.apk
+            ${{ runner.temp }}/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          apk="$RUNNER_TEMP/amule-android-v${version}.apk"
+          checksum="$RUNNER_TEMP/SHA256SUMS.txt"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" "$checksum" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$apk" "$checksum" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "aMule for Android ${tag}" \
+              --notes "Release APK and SHA-256 checksum for ${tag}."
+          fi
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/amule-release-signing"

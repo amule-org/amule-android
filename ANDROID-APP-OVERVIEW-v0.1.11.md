@@ -1,4 +1,4 @@
-# aMule for Android — version 0.1.10
+# aMule for Android — version 0.1.11
 
 ## What the app is
 
@@ -18,7 +18,7 @@ In remote mode, the app starts its local `amuleapi` service as a bridge, but doe
 
 The native screens then read from and send commands to the selected remote core. Downloads started in remote mode run on that remote host and continue there if the user switches back to local mode. The app returns to local mode on a fresh launch; remote connection details are retained so the user can reconnect from the menu.
 
-Encrypted EC protects the remote-control connection, but does not create a network route to the host. The remote machine must have EC enabled, and its configured address and port must be reachable from the phone.
+Encrypted EC protects the remote-control connection, but does not create a network route to the host. The app requires encrypted EC and does not fall back to cleartext, so the remote machine must run aMule 3.1.0 or newer (the release that introduced encrypted EC) with EC enabled, the correct password, and its configured address and port reachable from the phone.
 
 ## What changed for this release
 
@@ -36,8 +36,12 @@ The embedded Web UI and its WebView activity have been removed from the Android 
 
 The removal is limited to the Android WebView interface. It does not remove aMule's core, the local API service, or the ability to connect to a remote core.
 
+## Core version
+
+This release bundles aMule 3.2.0 plus the Android core patch, replacing the development commit `f1d4b19` used by 0.1.10. The pinned tag and commit are in [`native-core/core-pin.txt`](native-core/core-pin.txt).
+
 ## Requirements and feedback
 
-The APK supports ARM64 devices running Android 13 or newer. Remote mode requires a reachable aMule core with EC enabled and the correct EC credentials.
+The APK supports ARM64 devices running Android 13 or newer. Remote mode requires a reachable aMule 3.1.0 or newer core with EC enabled and the correct EC credentials.
 
-Please report bugs or request features through the [GitHub issue tracker](https://github.com/XG-DL/amule-android/issues). Include the app version, Android version, device model and steps to reproduce. Do not post passwords or private connection details.
+Please report bugs or request features through the [GitHub issue tracker](https://github.com/amule-org/amule-android/issues). Include the app version, Android version, device model and steps to reproduce. Do not post passwords or private connection details.

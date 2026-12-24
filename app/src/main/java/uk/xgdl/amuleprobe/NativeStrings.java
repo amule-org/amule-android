@@ -46,6 +46,7 @@ final class NativeStrings {
         words.put("Software", "Programa"); words.put("Download speed", "Velocidad de descarga"); words.put("Upload speed", "Velocidad de subida");
         words.put("Make permanent", "Hacer permanente"); words.put("Make temporary", "Hacer temporal"); words.put("Temporary", "Temporal"); words.put("Permanent", "Permanente");
         words.put("Apply filter", "Aplicar filtro"); words.put("Load more servers", "Cargar más servidores"); words.put("Load more clients", "Cargar más clientes");
+        words.put("Hide known", "Ocultar archivos conocidos");
         words.put("Name", "Nombre"); words.put("Users", "Usuarios"); words.put("Ping", "Latencia");
         words.put("Filter by server name or address", "Filtrar por nombre o dirección del servidor");
         words.put("Filter by name, address or software", "Filtrar por nombre, dirección o programa");

@@ -625,5 +625,6 @@
   "Could not check for app updates": "无法检查应用更新",
   "Open release page": "打开版本页面",
   "No browser is available to open the release page": "没有可用于打开版本页面的浏览器",
-  "This is the latest app version.": "这是最新的应用版本。"
+  "This is the latest app version.": "这是最新的应用版本。",
+  "Hide known": "隐藏已知文件"
 }

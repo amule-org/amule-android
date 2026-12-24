@@ -625,5 +625,6 @@
   "Could not check for app updates": "ऐप अपडेट जाँच नहीं सके",
   "Open release page": "रिलीज़ पृष्ठ खोलें",
   "No browser is available to open the release page": "रिलीज़ पृष्ठ खोलने के लिए कोई ब्राउज़र नहीं है",
-  "This is the latest app version.": "यह ऐप का नवीनतम संस्करण है।"
+  "This is the latest app version.": "यह ऐप का नवीनतम संस्करण है।",
+  "Hide known": "ज्ञात फ़ाइलें छिपाएँ"
 }

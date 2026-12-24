@@ -115,6 +115,8 @@ public final class MainActivity extends Activity {
     private final Set<String> completedSearchHashes = new HashSet<>();
     private final Set<String> pausedSearchHashes = new HashSet<>();
     private final Set<String> queuedSearchHashes = new HashSet<>();
+    // Keep newly queued search rows visible until the user reapplies the result filter.
+    private final Set<String> queuedSearchResultsVisible = new HashSet<>();
     private JSONArray downloadCategories = new JSONArray();
     private JSONArray searchResults = new JSONArray();
     private final Map<Integer, Integer> searchResultLimits = new java.util.concurrent.ConcurrentHashMap<>();
@@ -248,7 +250,12 @@ public final class MainActivity extends Activity {
     }
 
     private SearchUiState searchUiState(int id) {
-        return searchUiStates.computeIfAbsent(id, ignored -> new SearchUiState());
+        return searchUiStates.computeIfAbsent(id, ignored -> {
+            SearchUiState state = new SearchUiState();
+            // New searches inherit the user's most recently selected result filter.
+            state.have = searchResultHave;
+            return state;
+        });
     }
 
     private void saveActiveSearchUiState() {
@@ -289,6 +296,9 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         nativeTheme = getSharedPreferences("native_ui", MODE_PRIVATE).getString("theme", "system");
         nativeLanguage = getSharedPreferences("native_ui", MODE_PRIVATE).getString("language", "English");
+        // Start each fresh app session with All; filter changes remain active across searches
+        // during this session, while per-search state is still restored by saved instance state.
+        searchResultHave = "All";
         selectedPage = getSharedPreferences("native_ui", MODE_PRIVATE)
                 .getString("last_page", selectedPage);
         boolean systemDark = (getResources().getConfiguration().uiMode & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
@@ -1595,7 +1605,12 @@ public final class MainActivity extends Activity {
                     new Thread(() -> {
                         try {
                             api.post("search/results/" + hash + "/download", body);
-                            handler.post(() -> { nativeToast( "Added to downloads", Toast.LENGTH_SHORT).show(); refreshSnapshot(); });
+                            handler.post(() -> {
+                                queuedSearchResultsVisible.add(hash);
+                                nativeToast("Added to downloads", Toast.LENGTH_SHORT).show();
+                                if (selectedPage.equals("Search")) renderCurrentPage();
+                                refreshSnapshot();
+                            });
                         } catch (Exception failure) {
                             handler.post(() -> nativeToast( "Could not add download: " + failure.getMessage(), Toast.LENGTH_LONG).show());
                         }
@@ -3153,6 +3168,24 @@ public final class MainActivity extends Activity {
         updateSearchLoadMoreFooter();
     }
 
+    private boolean isKnownSearchResult(JSONObject result) {
+        String hash = result.optString("hash", "");
+        String resultStatus = result.optString("status", "").toLowerCase(java.util.Locale.ROOT);
+        boolean currentlyCompleted = !hash.isEmpty() && completedSearchHashes.contains(hash);
+        boolean previouslyDownloaded = result.has("completed_before")
+                ? result.optBoolean("completed_before") : resultStatus.equals("downloaded");
+        boolean availableLocally = result.optBoolean("available_locally")
+                || result.optBoolean("already_downloaded");
+        boolean previouslyCanceled = resultStatus.equals("canceled") || resultStatus.equals("cancelled");
+        boolean isPaused = (!hash.isEmpty() && pausedSearchHashes.contains(hash)) || resultStatus.equals("paused");
+        boolean inProgress = (!hash.isEmpty() && queuedSearchHashes.contains(hash))
+                || resultStatus.equals("queued") || resultStatus.equals("queued_canceled")
+                || resultStatus.equals("downloading") || resultStatus.equals("in_progress")
+                || resultStatus.equals("in progress");
+        return currentlyCompleted || previouslyDownloaded || availableLocally
+                || previouslyCanceled || isPaused || inProgress;
+    }
+
     private JSONArray filteredSearchResults() {
         ArrayList<JSONObject> visibleResults = new ArrayList<>();
         String needle = searchResultFilter.trim().toLowerCase(java.util.Locale.ROOT);
@@ -3164,6 +3197,9 @@ public final class MainActivity extends Activity {
                     media.optString("artist", "") + " " + media.optString("album", "") + " " + media.optString("title", ""));
             if (!needle.isEmpty() && !searchable.toLowerCase(java.util.Locale.ROOT).contains(needle)) continue;
             boolean have = item.optBoolean("already_downloaded");
+            String hash = item.optString("hash", "");
+            if (searchResultHave.equals("Hide known") && isKnownSearchResult(item)
+                    && !queuedSearchResultsVisible.contains(hash)) continue;
             if (searchResultHave.equals("Have") && !have) continue;
             if (searchResultHave.equals("Not in downloads") && have) continue;
             visibleResults.add(item);
@@ -3442,11 +3478,16 @@ public final class MainActivity extends Activity {
             updateSearchRows();
         });
         optionRow.addView(direction, new LinearLayout.LayoutParams(dp(108), dp(48)));
-        Spinner have = spinner(new String[] {"All", "Not in downloads", "Have"}, searchResultHave);
+        Spinner have = spinner(new String[] {"All", "Hide known", "Not in downloads", "Have"}, searchResultHave);
         have.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                 String next = (String) parent.getItemAtPosition(position);
-                if (!searchResultHave.equals(next)) { searchResultHave = next; saveActiveSearchUiState(); renderCurrentPage(); }
+                if (!searchResultHave.equals(next)) {
+                    queuedSearchResultsVisible.clear();
+                    searchResultHave = next;
+                    saveActiveSearchUiState();
+                    renderCurrentPage();
+                }
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) { }
         });
@@ -3606,6 +3647,7 @@ public final class MainActivity extends Activity {
                                     }
                                     int count = added;
                                     handler.post(() -> {
+                                        queuedSearchResultsVisible.addAll(hashes);
                                         selectedSearchHashes.clear();
                                         saveActiveSearchUiState();
                                         nativeToast( count + " files added to downloads", Toast.LENGTH_SHORT).show();

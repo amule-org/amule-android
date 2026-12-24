@@ -546,5 +546,6 @@
   "Could not check for app updates": "No se pudieron buscar actualizaciones de la aplicación",
   "Open release page": "Abrir página de la versión",
   "No browser is available to open the release page": "No hay ningún navegador disponible para abrir la página de la versión",
-  "This is the latest app version.": "Esta es la última versión de la aplicación."
+  "This is the latest app version.": "Esta es la última versión de la aplicación.",
+  "Hide known": "Ocultar archivos conocidos"
 }
